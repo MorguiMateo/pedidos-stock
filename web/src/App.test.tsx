@@ -8,6 +8,7 @@ vi.mock('@/lib/auth', () => ({ useAuth: () => ({ session: { user: { id: 'u' } },
 vi.mock('@/features/auth/AuthGate', () => ({ default: ({ children }: PropsWithChildren) => children }));
 vi.mock('@/features/sales/SalesScreen', () => ({ default: () => <h1>Agenda operativa</h1> }));
 vi.mock('@/features/clients/ClientsScreen', () => ({ default: () => <h1>Fichas de clientes</h1> }));
+vi.mock('@/features/purchases/PurchasesScreen', () => ({ default: () => <h1>Compras a proveedores</h1> }));
 vi.mock('@/features/stock/StockScreen', () => ({ default: () => <h1>Inventario</h1> }));
 vi.mock('@/features/reports/ReportsScreen', () => ({ default: () => <h1>Informes de administración</h1> }));
 vi.mock('@/features/settings/SettingsScreen', () => ({ default: () => <h1>Configuración interna</h1> }));
@@ -38,6 +39,7 @@ describe('web navigation and account boundaries', () => {
     expect(await screen.findByRole('heading', { name: 'Agenda operativa' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: /Ajustes/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Resumen/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Compras/ })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Configuración interna' })).toBeNull();
     expect(window.location.pathname).toBe('/');
   });

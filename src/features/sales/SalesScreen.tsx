@@ -82,7 +82,7 @@ export default function SalesScreen() {
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
   const [deliveryDraft, setDeliveryDraft] = useState<{ order: Order; payment_status: 'pagado' | 'no_pagado'; method: PaymentMethod; transfer_name: string } | null>(null);
-  const [confirm, setConfirm] = useState<{ order: Order; operation: 'cancel_order' | 'delete_order' | 'revert_delivery'; target?: 'pendiente_entrega' | 'cancelado' } | null>(null);
+  const [confirm, setConfirm] = useState<{ order: Order; operation: 'cancel_order' | 'delete_order' | 'revert_delivery' | 'revert_order_payment'; target?: 'pendiente_entrega' | 'cancelado' } | null>(null);
   const [returnDraft, setReturnDraft] = useState<{ order: Order; reason: string; restock: boolean; refund: string; method: PaymentMethod } | null>(null);
   const [paymentDraft, setPaymentDraft] = useState<{ order: Order; amount: string; method: PaymentMethod; notes: string; transfer_name: string; refund?: boolean } | null>(null);
   const available = ws.isConfigured && ws.isOnline;
@@ -198,7 +198,7 @@ export default function SalesScreen() {
   const transition = async () => {
     if (!confirm || disabled) return;
     setBusy(true); setError('');
-    try { await ws.command(confirm.operation, { id: confirm.order.id, ...(confirm.operation === 'revert_delivery' ? { target: confirm.target } : {}) }, confirm.order.version); setConfirm(null); }
+    try { await ws.command(confirm.operation, { id: confirm.order.id, ...(confirm.operation === 'revert_delivery' ? { target: confirm.target } : {}), ...(confirm.operation === 'revert_order_payment' ? { reason: 'Pago cancelado desde pedidos' } : {}) }, confirm.order.version); setConfirm(null); }
     catch (e) { setError(errorText(e)); setConfirm(null); } finally { setBusy(false); }
   };
   const deliver = async (methodConfirmed = false) => {
@@ -251,6 +251,7 @@ export default function SalesScreen() {
     const shortage = order.lines.some(line => new Decimal(line.shortage).gt(0));
     const fullyReserved = order.lines.length > 0 && order.lines.every(line => new Decimal(line.reserved).gte(line.quantity) && new Decimal(line.shortage).isZero());
     const { movements, paid, balance, isPaid } = orderPaymentState(order, ledger);
+    const canRevertPayment = !order.returned_at && order.status !== 'cancelado' && order.payment_method !== 'gratis' && paid.gt(0);
     const clientName = clients.find(item => item.id === order.client_id)?.name ?? 'Sin cliente';
     const tone = orderTone(order, ledger);
     const { delivery_notes: shownDeliveryNotes, uber_arrival_time: uberArrival } = readDeliveryInstructions(order.delivery_notes);
@@ -269,7 +270,7 @@ export default function SalesScreen() {
         <Chip compact icon={payment?.icon}>{payment?.name ?? 'Sin definir'}</Chip>
       </View>
       <Text style={{ color: palette.ink, fontFamily: FONTS.medium, lineHeight: 21 }}>{orderProducts(order, products)}</Text>
-      {!order.returned_at && order.status !== 'cancelado' ? <View style={styles.wrap}>{order.status === 'pendiente_entrega' ? <><Button compact mode="contained-tonal" disabled={disabled || !fullyReserved} onPress={() => { setFormError(''); setDeliveryDraft({ order, payment_status: 'pagado', method: 'transferencia', transfer_name: order.transfer_name ?? '' }); }}>Entregar</Button>{!isPaid ? <Button compact disabled={disabled || !fullyReserved} onPress={() => { setFormError(''); setDeliveryDraft({ order, payment_status: 'no_pagado', method: 'transferencia', transfer_name: order.transfer_name ?? '' }); }}>Entregar sin pagar</Button> : null}</> : null}{!isPaid ? <Button compact icon="cash-check" disabled={disabled} onPress={() => openPayment(order)}>Marcar pagado</Button> : null}</View> : null}
+      {!order.returned_at && order.status !== 'cancelado' ? <View style={styles.wrap}>{order.status === 'pendiente_entrega' ? <><Button compact mode="contained-tonal" disabled={disabled || !fullyReserved} onPress={() => { setFormError(''); setDeliveryDraft({ order, payment_status: 'pagado', method: 'transferencia', transfer_name: order.transfer_name ?? '' }); }}>Entregar</Button>{!isPaid ? <Button compact disabled={disabled || !fullyReserved} onPress={() => { setFormError(''); setDeliveryDraft({ order, payment_status: 'no_pagado', method: 'transferencia', transfer_name: order.transfer_name ?? '' }); }}>Entregar sin pagar</Button> : null}</> : null}{!isPaid ? <Button compact icon="cash-check" disabled={disabled} onPress={() => openPayment(order)}>Marcar pagado</Button> : null}{canRevertPayment ? <Button compact icon="cash-remove" textColor={palette.danger} disabled={disabled} onPress={() => setConfirm({ order, operation: 'revert_order_payment' })}>Cancelar pago</Button> : null}</View> : null}
       {open ? <>
       <View style={styles.wrap}><Chip compact icon="clock-outline">{order.pickup_time?.slice(0, 5) ?? 'Sin horario'}</Chip>{order.uber ? <Chip compact icon="car-outline">{uberArrival ? `Uber · llega ~${uberArrival}` : 'Uber'}</Chip> : null}{orderPreparationState(order) ? <Chip compact icon={orderPreparationState(order) === 'preparado' ? 'package-variant-closed-check' : 'package-variant'}>{orderPreparationState(order) === 'preparado' ? 'Preparado' : 'Por preparar'}</Chip> : null}<Chip compact icon="package-variant">{order.prepared_packages ?? 0}/{order.packages ?? 1} bultos preparados</Chip></View>
       <Text style={styles.label}>Estado del pedido</Text>
@@ -278,7 +279,7 @@ export default function SalesScreen() {
       {(order.status === 'pendiente_entrega' || order.status === 'entregado') && !order.returned_at && paid.gt(0) ? <Text style={styles.muted}>Para cancelar, primero deben revertirse los cobros registrados.</Text> : null}
       {!order.returned_at && order.status !== 'cancelado' ? <>
         <Text style={styles.label}>Estado del pago</Text>
-        <View style={styles.wrap}><Button compact icon="cash-check" mode={isPaid ? 'contained-tonal' : 'outlined'} accessibilityState={{ selected: isPaid }} disabled={disabled || isPaid} onPress={() => openPayment(order)}>Pagado</Button><Button compact icon="cash-clock" mode={!isPaid ? 'contained-tonal' : 'outlined'} accessibilityState={{ selected: !isPaid }} disabled>Por pagar</Button></View>
+        <View style={styles.wrap}><Button compact icon="cash-check" mode={isPaid ? 'contained-tonal' : 'outlined'} accessibilityState={{ selected: isPaid }} disabled={disabled || isPaid} onPress={() => openPayment(order)}>Pagado</Button><Button compact icon="cash-clock" mode={!isPaid ? 'contained-tonal' : 'outlined'} accessibilityState={{ selected: !isPaid }} disabled={disabled || !canRevertPayment} onPress={() => setConfirm({ order, operation: 'revert_order_payment' })}>Por pagar</Button></View>
         {!isPaid ? <Text style={styles.muted}>Saldo: {currency(balance)}</Text> : null}
         <Text style={styles.muted}>Medio de pago</Text><View style={styles.wrap}>{payments.filter(item => item.id !== 'desconocido').map(item => <Button key={item.id} compact icon={item.icon} mode={order.payment_method === item.id ? 'contained-tonal' : 'outlined'} accessibilityState={{ selected: order.payment_method === item.id }} disabled={disabled} onPress={() => void setPlannedPayment(order, item.id)}>{item.name}</Button>)}</View>
       </> : null}
@@ -291,6 +292,9 @@ export default function SalesScreen() {
       {editableOrder(order) ? <View style={[styles.row, { flexWrap: 'wrap', justifyContent: 'flex-end' }]}><Button compact icon="pencil-outline" onPress={() => editOrder(order)} disabled={disabled}>{order.status === 'entregado' ? 'Editar pedido entregado' : 'Editar / preparar'}</Button>{order.status === 'pendiente_entrega' ? <RescheduleOrderButton order={order} onRescheduled={navigateDay} /> : null}</View> : null}</> : null}
     </Panel>;
   };
+
+  const revertPaymentPaid = confirm?.operation === 'revert_order_payment' ? orderPaymentState(confirm.order, ledger).paid : new Decimal(0);
+  const revertPaymentMethod = confirm?.operation === 'revert_order_payment' ? (payments.find(item => item.id === confirm.order.payment_method)?.name ?? 'sin definir') : 'sin definir';
 
   return <Page eyebrow="PEDIDOS · VENTAS" title={pickupDateLabel(dateNow(), dateNow())} subtitle="Agenda de pedidos · retiros y entregas por punto.">
     {error ? <Notice error>{error}</Notice> : null}
@@ -361,7 +365,7 @@ export default function SalesScreen() {
     {clientEditorOpen ? <ClientEditor initialName={clientSearch} onCancel={() => setClientEditorOpen(false)} onSaved={(id, savedClient) => { setCreatedClient(savedClient); selectClient(id); setDraft(current => current ? { ...current, client_id: id, ...(!current.locationManuallySet ? { location_id: activeLocations.find(point => point.id === savedClient.preferred_location_id)?.id ?? activeLocations.find(point => /mendieta/i.test(point.name))?.id ?? current.location_id } : {}) } : current); setClientSearch(''); setClientEditorOpen(false); }} /> : null}
     <Confirm visible={!!methodConfirmation} title="Cambiar método de pago" body="¿Estás seguro que deseas cambiar el método de pago ya seleccionado?" confirmLabel="Sí" dismissLabel="No" onDismiss={() => setMethodConfirmation(null)} onConfirm={() => { const action = methodConfirmation; setMethodConfirmation(null); action?.(); }} loading={busy || ws.isSaving} disabled={!available} />
     <Confirm visible={shortageConfirmation && !!draft && draft.sale_kind === 'pedido'} title="Cobertura insuficiente" body="El stock y la producción planificada para la fecha no cubren todo el pedido. Podés revisar la fecha o las cantidades, o agendarlo igualmente con faltantes." confirmLabel="Agendar con faltantes" dismissLabel="Revisar pedido" onDismiss={() => setShortageConfirmation(false)} onConfirm={() => { setShortageConfirmation(false); void save(true); }} loading={busy || ws.isSaving} disabled={!available} />
-    <Confirm visible={!!confirm} title={confirm?.operation === 'revert_delivery' ? 'Cambiar estado' : confirm?.operation === 'delete_order' ? 'Eliminar pedido' : 'Cancelar pedido'} body={confirm?.operation === 'revert_delivery' ? statusChangeQuestion('entregado', confirm.target ?? 'pendiente_entrega') : confirm?.operation === 'delete_order' ? 'Se eliminará el pedido de la agenda y se revertirán sus cobros y movimientos de stock. Esta acción no se puede deshacer.' : 'El pedido quedará cancelado y se liberará su reserva. Esta acción no se puede deshacer.'} confirmLabel={confirm?.operation === 'revert_delivery' ? 'Sí' : confirm?.operation === 'delete_order' ? 'Eliminar pedido' : 'Confirmar'} dismissLabel={confirm?.operation === 'revert_delivery' ? 'No' : undefined} onDismiss={() => setConfirm(null)} onConfirm={() => void transition()} loading={busy || ws.isSaving} disabled={!available} />
+    <Confirm visible={!!confirm} title={confirm?.operation === 'revert_delivery' ? 'Cambiar estado' : confirm?.operation === 'delete_order' ? 'Eliminar pedido' : confirm?.operation === 'revert_order_payment' ? '¿Revertir el pago del pedido?' : 'Cancelar pedido'} body={confirm?.operation === 'revert_delivery' ? statusChangeQuestion('entregado', confirm.target ?? 'pendiente_entrega') : confirm?.operation === 'delete_order' ? 'Se eliminará el pedido de la agenda y se revertirán sus cobros y movimientos de stock. Esta acción no se puede deshacer.' : confirm?.operation === 'revert_order_payment' ? `¿Estás seguro de revertir el pago de ${currency(revertPaymentPaid)} (${revertPaymentMethod})? El pedido volverá a quedar "Por pagar" y el importe se descontará del dinero ingresado.` : 'El pedido quedará cancelado y se liberará su reserva. Esta acción no se puede deshacer.'} confirmLabel={confirm?.operation === 'revert_delivery' ? 'Sí' : confirm?.operation === 'delete_order' ? 'Eliminar pedido' : confirm?.operation === 'revert_order_payment' ? 'Sí, revertir pago' : 'Confirmar'} dismissLabel={confirm?.operation === 'revert_delivery' ? 'No' : confirm?.operation === 'revert_order_payment' ? 'No, mantener' : undefined} onDismiss={() => setConfirm(null)} onConfirm={() => void transition()} loading={busy || ws.isSaving} disabled={!available} />
   </Page>;
 }
 

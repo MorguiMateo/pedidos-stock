@@ -402,3 +402,81 @@ describe('order status, tones, ordering and client history', () => {
     expect(screen.getByRole('heading', { name: formatDate('2026-10-05'), level: 2 })).toBeTruthy();
   });
 });
+
+describe('order payment reversal', () => {
+  const paidMovement = (order_id: string, amount: string, method: 'efectivo' | 'transferencia') => ({
+    id: `pay-${order_id}`,
+    kind: 'payment' as const,
+    order_id,
+    purchase_id: null,
+    amount,
+    method,
+    category: '',
+    occurred_on: today(),
+    notes: '',
+    reconciled: false,
+    version: 1,
+    created_at: new Date().toISOString(),
+    reverses_id: null,
+  });
+
+  it('requires confirmation before reverting a paid Efectivo order via quick action and reverts only on confirm', async () => {
+    state.data!.orders = [order({ id: 'paid-cash', payment_method: 'efectivo', status: 'pendiente_entrega', version: 7 })];
+    state.data!.financial_movements = [paidMovement('paid-cash', '100', 'efectivo')];
+    const user = userEvent.setup(); render(<SalesScreen/>);
+    const cancelBtn = screen.getByRole('button', { name: 'Cancelar pago' });
+    expect(cancelBtn).toBeTruthy();
+
+    await user.click(cancelBtn);
+    expect(within(dialog()).getByRole('heading', { name: '¿Revertir el pago del pedido?' })).toBeTruthy();
+    expect(within(dialog()).getByText('¿Estás seguro de revertir el pago de $ 100,00 (Efectivo)? El pedido volverá a quedar "Por pagar" y el importe se descontará del dinero ingresado.')).toBeTruthy();
+    expect(state.command).not.toHaveBeenCalled();
+
+    await user.click(within(dialog()).getByRole('button', { name: 'No, mantener' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(state.command).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar pago' }));
+    await user.click(within(dialog()).getByRole('button', { name: 'Sí, revertir pago' }));
+    await waitFor(() => expect(state.command).toHaveBeenCalledWith('revert_order_payment', { id: 'paid-cash', reason: 'Pago cancelado desde pedidos' }, 7));
+  });
+
+  it('allows reverting a paid Transferencia delivered order from expanded "Por pagar" button for responsable role', async () => {
+    state.data!.profile = { id: 'resp', role: 'responsable', location_id: 'punto', display_name: 'Responsable' };
+    state.data!.orders = [order({ id: 'paid-trf', payment_method: 'transferencia', status: 'entregado', version: 12 })];
+    state.data!.financial_movements = [paidMovement('paid-trf', '100', 'transferencia')];
+    const user = userEvent.setup(); render(<SalesScreen/>);
+
+    await user.click(screen.getByRole('button', { name: /Ana Pérez/, expanded: false }));
+    const porPagarBtn = screen.getByRole('button', { name: 'Por pagar' }) as HTMLButtonElement;
+    expect(porPagarBtn.disabled).toBe(false);
+    await user.click(porPagarBtn);
+    expect(within(dialog()).getByText('¿Estás seguro de revertir el pago de $ 100,00 (Transferencia)? El pedido volverá a quedar "Por pagar" y el importe se descontará del dinero ingresado.')).toBeTruthy();
+    expect(state.command).not.toHaveBeenCalled();
+
+    await user.click(within(dialog()).getByRole('button', { name: 'Sí, revertir pago' }));
+    await waitFor(() => expect(state.command).toHaveBeenCalledWith('revert_order_payment', { id: 'paid-trf', reason: 'Pago cancelado desde pedidos' }, 12));
+  });
+
+  it('does not offer payment cancellation for gratis, unpaid, cancelled, or returned orders', async () => {
+    state.data!.orders = [
+      order({ id: 'gratis-order', payment_method: 'gratis', status: 'pendiente_entrega' }),
+      order({ id: 'unpaid-order', payment_method: 'efectivo', status: 'pendiente_entrega' }),
+      order({ id: 'cancelled-order', payment_method: 'efectivo', status: 'cancelado' }),
+      order({ id: 'returned-order', payment_method: 'efectivo', status: 'entregado', returned_at: new Date().toISOString() }),
+    ];
+    state.data!.financial_movements = [paidMovement('returned-order', '100', 'efectivo')];
+    const user = userEvent.setup(); render(<SalesScreen/>);
+
+    expect(screen.queryByRole('button', { name: 'Cancelar pago' })).toBeNull();
+
+    // Check expanded "Por pagar" is disabled for gratis and unpaid orders
+    const gratisCard = document.getElementById('order-gratis-order')!;
+    await user.click(within(gratisCard).getByRole('button', { name: /Ana Pérez/ }));
+    expect((within(gratisCard).getByRole('button', { name: 'Por pagar' }) as HTMLButtonElement).disabled).toBe(true);
+
+    const unpaidCard = document.getElementById('order-unpaid-order')!;
+    await user.click(within(unpaidCard).getByRole('button', { name: /Ana Pérez/ }));
+    expect((within(unpaidCard).getByRole('button', { name: 'Por pagar' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

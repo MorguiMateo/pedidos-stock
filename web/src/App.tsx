@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useState, type ErrorInfo, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { CalendarDays, Users, Package, ChartNoAxesCombined, Settings, LogOut, RefreshCw, LoaderCircle, Menu, X, WifiOff, ChevronRight, ArrowUpRight, AlertCircle } from 'lucide-react';
+import { CalendarDays, Users, Receipt, Package, ChartNoAxesCombined, Settings, LogOut, RefreshCw, LoaderCircle, Menu, X, WifiOff, ChevronRight, ArrowUpRight, AlertCircle } from 'lucide-react';
 import { WorkspaceProvider, useWorkspace } from '@/lib/workspace';
 import { useAuth } from '@/lib/auth';
 import { Brand, Guarda } from '@/components/Brand';
@@ -9,12 +9,14 @@ import AuthGate from '@/features/auth/AuthGate';
 
 const SalesScreen = lazy(() => import('@/features/sales/SalesScreen'));
 const ClientsScreen = lazy(() => import('@/features/clients/ClientsScreen'));
+const PurchasesScreen = lazy(() => import('@/features/purchases/PurchasesScreen'));
 const StockScreen = lazy(() => import('@/features/stock/StockScreen'));
 const ReportsScreen = lazy(() => import('@/features/reports/ReportsScreen'));
 const SettingsScreen = lazy(() => import('@/features/settings/SettingsScreen'));
 const navigation = [
   { to: '/', title: 'Ventas', caption: 'Pedidos y calendario', Icon: CalendarDays },
   { to: '/clientes', title: 'Clientes', caption: 'Contactos y seguimiento', Icon: Users },
+  { to: '/compras', title: 'Compras', caption: 'Tickets y proveedores', Icon: Receipt, admin: true },
   { to: '/stock', title: 'Stock', caption: 'Inventario y cocina', Icon: Package },
   { to: '/resumen', title: 'Resumen', caption: 'Informes y caja', Icon: ChartNoAxesCombined, admin: true },
   { to: '/ajustes', title: 'Ajustes', caption: 'Catálogo y equipo', Icon: Settings, admin: true },
@@ -72,10 +74,12 @@ function Shell() {
         {!data?.profile ? <section className="mx-auto mt-16 max-w-lg rounded-2xl border border-line bg-white p-8 text-center shadow-card">{workspace.isLoading ? <LoaderCircle className="mx-auto animate-spin text-orange-700" aria-label="Cargando tu espacio" /> : <Users className="mx-auto text-orange-700" />}<h1 className="font-display mt-5 text-3xl font-semibold">{workspace.isLoading ? 'Cargando tu espacio…' : error && !/habilitada|permiso|Ingresá/.test(error.message) ? 'No se pudo cargar tu espacio' : 'Esperando habilitación'}</h1><p className="mt-4 text-sm leading-6 text-stone-500">{error && !/habilitada|permiso|Ingresá/.test(error.message) ? 'Revisá el aviso de sincronización y volvé a actualizar.' : 'Una administradora debe asignar tu cuenta y punto de retiro. Si ya lo hizo, actualizá la información.'}</p><button className="btn-primary mt-6" disabled={!isOnline || isRefreshing} onClick={() => void workspace.refresh()}>Actualizar información <ArrowUpRight size={15} /></button></section> : <ErrorBoundary key={location.pathname}><Suspense fallback={<div role="status" className="flex items-center justify-center gap-3 py-24 text-sm text-stone-500"><LoaderCircle size={19} className="animate-spin" />Cargando vista…</div>}><Routes>
           <Route path="/" element={<SalesScreen />} />
           <Route path="/clientes" element={<ClientsScreen />} />
+          <Route path="/compras" element={admin ? <PurchasesScreen /> : <Navigate to="/" replace />} />
           <Route path="/stock" element={<StockScreen />} />
           <Route path="/resumen" element={admin ? <ReportsScreen /> : <Navigate to="/" replace />} />
           <Route path="/ajustes" element={admin ? <SettingsScreen /> : <Navigate to="/" replace />} />
           <Route path="/clients" element={<Navigate to="/clientes" replace />} />
+          <Route path="/purchases" element={<Navigate to="/compras" replace />} />
           <Route path="/reports" element={<Navigate to="/resumen" replace />} />
           <Route path="/settings" element={<Navigate to="/ajustes" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />

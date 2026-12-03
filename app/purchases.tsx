@@ -1,5 +1,9 @@
 import React from 'react';
 import { Redirect } from 'expo-router';
+import { useWorkspace } from '../src/lib/workspace';
+import PurchasesScreen from '../src/features/purchases/PurchasesScreen';
 
-// Historical purchase data is retained; purchasing is outside this release.
-export default function PurchasesRoute() { return <Redirect href="/stock" />; }
+export default function PurchasesRoute() {
+  const { data } = useWorkspace();
+  return data?.profile?.role === 'admin' ? <PurchasesScreen /> : <Redirect href="/" />;
+}

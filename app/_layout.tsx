@@ -19,8 +19,8 @@ LocaleConfig.defaultLocale = 'es';
 export const unstable_settings = { anchor: 'index' };
 
 // Material 3 navigation bar: the active destination gets a pill indicator behind its icon.
-function TabIcon({ source, color, focused }: { source: string; color: unknown; focused: boolean }) {
-  return <View style={[styles.tabIndicator, focused && styles.tabIndicatorActive]}><Icon source={source} color={typeof color === 'string' ? color : COLORS.accent} size={22} /></View>;
+function TabIcon({ source, color, focused, compact = false }: { source: string; color: unknown; focused: boolean; compact?: boolean }) {
+  return <View style={[styles.tabIndicator, compact && styles.tabIndicatorCompact, focused && styles.tabIndicatorActive]}><Icon source={source} color={typeof color === 'string' ? color : COLORS.accent} size={22} /></View>;
 }
 
 function AppShell() {
@@ -59,17 +59,17 @@ function AppShell() {
       tabBarActiveTintColor: COLORS.accent,
       tabBarInactiveTintColor: COLORS.muted,
       tabBarStyle: { backgroundColor: COLORS.surface, borderTopColor: COLORS.border, height: 76 + insets.bottom, paddingBottom: 10 + insets.bottom, paddingTop: 10, elevation: 0 },
-      tabBarItemStyle: { minHeight: 56, paddingVertical: 0 },
-      tabBarLabelStyle: { fontFamily: FONTS.semibold, fontSize: compact ? 11 : 12, textAlign: 'center', lineHeight: 16, marginTop: 4, flexShrink: 0 },
+      tabBarItemStyle: { minHeight: 56, paddingVertical: 0, paddingHorizontal: 0 },
+      tabBarLabelStyle: { fontFamily: FONTS.semibold, fontSize: width < 420 ? 10 : compact ? 11 : 12, textAlign: 'center', lineHeight: 14, marginTop: 3, flexShrink: 0 },
       sceneStyle: { backgroundColor: COLORS.background },
     }}>
-      <Tabs.Screen name="index" options={{ title: 'Ventas', tabBarIcon: ({ color, focused }) => <TabIcon source="calendar-check-outline" color={color} focused={focused} /> }} />
-      <Tabs.Screen name="clients" options={{ title: 'Clientes', tabBarIcon: ({ color, focused }) => <TabIcon source="account-group-outline" color={color} focused={focused} /> }} />
-      <Tabs.Screen name="purchases" options={{ href: null }} />
-      <Tabs.Screen name="stock" options={{ title: 'Stock', tabBarIcon: ({ color, focused }) => <TabIcon source="package-variant-closed" color={color} focused={focused} /> }} />
+      <Tabs.Screen name="index" options={{ title: 'Ventas', tabBarIcon: ({ color, focused }) => <TabIcon source="calendar-check-outline" color={color} focused={focused} compact={compact} /> }} />
+      <Tabs.Screen name="clients" options={{ title: 'Clientes', tabBarIcon: ({ color, focused }) => <TabIcon source="account-group-outline" color={color} focused={focused} compact={compact} /> }} />
+      <Tabs.Screen name="purchases" options={{ title: 'Compras', href: data.profile.role === 'admin' ? '/purchases' : null, tabBarIcon: ({ color, focused }) => <TabIcon source="receipt-text-outline" color={color} focused={focused} compact={compact} /> }} />
+      <Tabs.Screen name="stock" options={{ title: 'Stock', tabBarIcon: ({ color, focused }) => <TabIcon source="package-variant-closed" color={color} focused={focused} compact={compact} /> }} />
       <Tabs.Screen name="production" options={{ href: null }} />
-      <Tabs.Screen name="reports" options={{ title: 'Resumen', href: data.profile.role === 'admin' ? '/reports' : null, tabBarIcon: ({ color, focused }) => <TabIcon source="chart-box-outline" color={color} focused={focused} /> }} />
-      <Tabs.Screen name="settings" options={{ title: 'Ajustes', href: data.profile.role === 'admin' ? '/settings' : null, tabBarIcon: ({ color, focused }) => <TabIcon source="cog-outline" color={color} focused={focused} /> }} />
+      <Tabs.Screen name="reports" options={{ title: 'Resumen', href: data.profile.role === 'admin' ? '/reports' : null, tabBarIcon: ({ color, focused }) => <TabIcon source="chart-box-outline" color={color} focused={focused} compact={compact} /> }} />
+      <Tabs.Screen name="settings" options={{ title: 'Ajustes', href: data.profile.role === 'admin' ? '/settings' : null, tabBarIcon: ({ color, focused }) => <TabIcon source="cog-outline" color={color} focused={focused} compact={compact} /> }} />
     </Tabs> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 }}>{isLoading ? <ActivityIndicator color={COLORS.accent} style={{ marginBottom: 6 }} /> : null}<Text variant="titleMedium" style={{ textTransform: 'uppercase' }}>{isLoading ? 'Cargando tu espacio…' : 'Esperando habilitación'}</Text><Text style={{ textAlign: 'center', color: COLORS.muted, fontSize: 14, lineHeight: 21, maxWidth: 360 }}>Una administradora debe asignar tu cuenta y punto de retiro. Si ya lo hizo, actualizá la información.</Text></View>}
   </View>;
 }
@@ -100,7 +100,8 @@ const styles = StyleSheet.create({
   dot: { height: 8, width: 8, borderRadius: 4 },
   syncBar: { paddingLeft: 16, paddingRight: 8, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   notice: { paddingHorizontal: 16, paddingTop: 12 },
-  tabIndicator: { width: 56, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  tabIndicator: { width: 56, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  tabIndicatorCompact: { width: 42 },
   tabIndicatorActive: { backgroundColor: COLORS.orangeSoft },
   loading: { flex: 1, backgroundColor: COLORS.background, alignItems: 'center', justifyContent: 'center' },
 });

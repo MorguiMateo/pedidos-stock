@@ -36,10 +36,12 @@ export interface Workspace {
   data: Snapshot | undefined; isLoading: boolean; isRefreshing: boolean; error: Error | null;
   isOnline: boolean; isConfigured: boolean; isSaving: boolean;
   refresh: () => Promise<unknown>; exportData: () => Promise<WorkspaceExport>;
+  purchaseInvoicePhoto?: (id: string) => Promise<string | null>;
   setMember: (member: WorkspaceMember) => Promise<void>;
   command: (operation: Operation, payload: Record<string, unknown>, expectedVersion?: number) => Promise<CommandResult>;
 }
-const Context = createContext<Workspace | null>(null);
+type WorkspaceValue = Workspace & { purchaseInvoicePhoto: (id: string) => Promise<string | null> };
+const Context = createContext<WorkspaceValue | null>(null);
 function WorkspaceState({ children }: PropsWithChildren) {
   const { session } = useAuth();
   const queryClient = useQueryClient();
@@ -112,6 +114,12 @@ function WorkspaceState({ children }: PropsWithChildren) {
     }
     return data as WorkspaceExport;
   }, []);
+  const purchaseInvoicePhoto = useCallback(async (id: string) => {
+    if (!client || !navigator.onLine) throw new Error('Necesitás conexión para ver la foto del comprobante.');
+    const { data, error } = await client.rpc('app_purchase_invoice_photo', { p_id: id });
+    if (error) throw friendlyError(error);
+    return (data as string | null) ?? null;
+  }, []);
   const setMember = useCallback(async (member: WorkspaceMember) => {
     if (!client || !navigator.onLine) throw new Error('Necesitás conexión para guardar permisos.');
     const { error } = await client.rpc('app_set_member', {
@@ -121,7 +129,7 @@ function WorkspaceState({ children }: PropsWithChildren) {
     if (error) throw friendlyError(error);
     await queryClient.invalidateQueries({ queryKey });
   }, [queryClient, queryKey]);
-  return <Context.Provider value={{ data: accessDenied ? undefined : query.data, isLoading: query.isLoading && backendConfigured, isRefreshing: query.isFetching, error: query.error, isOnline, isConfigured: backendConfigured, isSaving: mutation.isPending, refresh, exportData, setMember, command }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ data: accessDenied ? undefined : query.data, isLoading: query.isLoading && backendConfigured, isRefreshing: query.isFetching, error: query.error, isOnline, isConfigured: backendConfigured, isSaving: mutation.isPending, refresh, exportData, purchaseInvoicePhoto, setMember, command }}>{children}</Context.Provider>;
 }
 function AccountQueries({ children }: PropsWithChildren) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: {

@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { cashCollectionsReport, monthlyReport, reportWorksheets } from './reports';
+import { cashCollectionsReport, monthDateRange, monthlyReport, periodReport, reportWorksheets, snapshotCsv } from './reports';
+import { buildXlsx } from './xlsx';
 import { formatDate, isValidDate, money, sumMoney } from './format';
-import type { FinancialMovement, Order, Snapshot } from './types';
+import type { FinancialMovement, Order, PurchaseInvoice, Snapshot } from './types';
 const empty = (): Snapshot => ({ locations: [], clients: [], items: [], recipes: [], orders: [], purchases: [], productions: [], stock: [], movements: [], updated_at: '2026-10-22T12:00:00Z' });
 const order = (patch: Partial<Order> = {}): Order => ({ id: 'order-1', client_id: 'client-1', pickup_date: '2026-11-03', location_id: 'mendieta', payment_method: 'desconocido', status: 'pendiente_entrega', notes: '', total: '0.30', version: 1, allocation_version: 0, created_at: '2026-10-22T12:00:00Z', delivered_at: null, lines: [{ id: 'line-1', product_id: 'product-1', quantity: 3, unit_price: '0.10', reserved: 0, shortage: 3 }], ...patch });
 
@@ -253,5 +254,160 @@ describe('Muestras gratis sin deuda ni ingresos ficticios', () => {
     const sheets = reportWorksheets(data, '2026-11', { from: '2026-11-01', to: '2026-11-30', location: 'all', product: 'all', client: 'all', status: 'all' }, 30);
     expect(sheets.find(sheet => sheet.name === 'Productos mes')?.rows[1]?.[3]).toEqual({ number: '0.30' });
     expect(sheets.find(sheet => sheet.name === 'Pedidos filtrados')?.rows.slice(1).map(row => row[9])).toEqual([{ number: '0.30' }, { number: '0.00' }, { number: '0.00' }, { number: '0.00' }, { number: '0.00' }]);
+  });
+});
+
+describe('Informes por período, medio de pago, compras facturadas y reversión de cobro', () => {
+  const invoice = (patch: Partial<PurchaseInvoice> = {}): PurchaseInvoice => ({
+    id: 'inv-1',
+    supplier_id: 'sup-1',
+    supplier_name: 'Frigorífico Sur',
+    supplier_cuit: '30-71234567-9',
+    purchase_date: '2026-11-20',
+    invoice_number: 'A-0001-00001001',
+    payment_method: 'transferencia',
+    total_amount: '1210.00',
+    iva_rate: '21.00',
+    iva_amount: '210.00',
+    net_amount: '1000.00',
+    notes: 'Carne vacuna',
+    version: 1,
+    created_at: '2026-11-20T12:00:00Z',
+    ...patch,
+  });
+
+  it('calcula correctamente el rango de fechas mensual incluyendo años bisiestos', () => {
+    expect(monthDateRange('2026-02')).toEqual({ from: '2026-02-01', to: '2026-02-28' });
+    expect(monthDateRange('2028-02')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
+    expect(monthDateRange('2026-11')).toEqual({ from: '2026-11-01', to: '2026-11-30' });
+    expect(monthDateRange('2026-12')).toEqual({ from: '2026-12-01', to: '2026-12-31' });
+  });
+
+  it('filtra ventas, caja y compras en un rango personalizado entre meses y resiste rangos inválidos', () => {
+    const data = empty();
+    data.orders = [
+      order({ id: 'before', pickup_date: '2026-11-14', total: '100.00', payment_method: 'efectivo', status: 'entregado' }),
+      order({ id: 'in-1', pickup_date: '2026-11-15', total: '200.00', payment_method: 'efectivo', status: 'entregado' }),
+      order({ id: 'in-2', pickup_date: '2026-12-10', total: '350.00', payment_method: 'transferencia', status: 'pendiente_entrega' }),
+      order({ id: 'after', pickup_date: '2026-12-16', total: '400.00', payment_method: 'transferencia', status: 'entregado' }),
+    ];
+    data.purchase_invoices = [
+      invoice({ id: 'inv-before', purchase_date: '2026-11-10', total_amount: '999.00', net_amount: '825.62', iva_amount: '173.38' }),
+      invoice({ id: 'inv-in-1', purchase_date: '2026-11-20', payment_method: 'efectivo', total_amount: '110.50', iva_rate: '10.50', net_amount: '100.00', iva_amount: '10.50' }),
+      invoice({ id: 'inv-in-2', purchase_date: '2026-12-15', payment_method: 'transferencia', total_amount: '242.00', iva_rate: '21.00', net_amount: '200.00', iva_amount: '42.00' }),
+      invoice({ id: 'inv-deleted', purchase_date: '2026-12-01', deleted_at: '2026-12-02T00:00:00Z', total_amount: '500.00', net_amount: '413.22', iva_amount: '86.78' }),
+    ];
+    const report = periodReport(data, '2026-11-15', '2026-12-15');
+    expect(report).toMatchObject({
+      from: '2026-11-15',
+      to: '2026-12-15',
+      paymentMethod: 'all',
+      count: 2,
+      total: '550.00',
+      delivered: '200.00',
+      pending: '350.00',
+      balanceSalesMinusPurchases: '197.50',
+    });
+    expect(report.purchasesSummary).toMatchObject({
+      count: 2,
+      net: '300.00',
+      iva: '52.50',
+      total: '352.50',
+    });
+    const invalid = periodReport(data, '2026-12-15', '2026-11-15');
+    expect(invalid).toMatchObject({ count: 0, total: '0.00', collections: '0.00', balanceSalesMinusPurchases: '0.00' });
+    expect(invalid.purchasesSummary).toMatchObject({ count: 0, total: '0.00', net: '0.00', iva: '0.00' });
+  });
+
+  it('filtra KPIs y compras por medio de pago pero conserva la comparativa salesByPaymentMethod completa', () => {
+    const data = empty();
+    data.orders = [
+      order({ id: 'o-cash', pickup_date: '2026-11-10', total: '1000.00', payment_method: 'efectivo', status: 'entregado' }),
+      order({ id: 'o-trf', pickup_date: '2026-11-12', total: '2500.00', payment_method: 'transferencia', status: 'entregado' }),
+      order({ id: 'o-unk', pickup_date: '2026-11-13', total: '300.00', payment_method: 'desconocido', status: 'pendiente_entrega' }),
+    ];
+    const baseMov = { purchase_id: null, category: '', notes: '', reconciled: false, version: 1, created_at: '2026-11-10T10:00:00Z', reverses_id: null };
+    data.financial_movements = [
+      { ...baseMov, id: 'm-cash', kind: 'payment', order_id: 'o-cash', amount: '1000.00', method: 'efectivo', occurred_on: '2026-11-10' },
+      { ...baseMov, id: 'm-trf', kind: 'payment', order_id: 'o-trf', amount: '2500.00', method: 'transferencia', occurred_on: '2026-11-12' },
+    ];
+    data.purchase_invoices = [
+      invoice({ id: 'i-cash', supplier_id: 's1', supplier_name: 'Proveedor A', purchase_date: '2026-11-11', payment_method: 'efectivo', total_amount: '400.00', net_amount: '330.58', iva_amount: '69.42' }),
+      invoice({ id: 'i-trf-1', supplier_id: 's2', supplier_name: 'Proveedor B', supplier_cuit: '30-60000001-2', purchase_date: '2026-11-12', payment_method: 'transferencia', total_amount: '1210.00', net_amount: '1000.00', iva_amount: '210.00' }),
+      invoice({ id: 'i-trf-2', supplier_id: 's2', supplier_name: 'Proveedor B', supplier_cuit: '30-60000001-2', purchase_date: '2026-11-14', payment_method: 'transferencia', total_amount: '605.00', net_amount: '500.00', iva_amount: '105.00' }),
+    ];
+
+    const cashOnly = periodReport(data, '2026-11-01', '2026-11-30', 'all', 'efectivo');
+    expect(cashOnly).toMatchObject({
+      paymentMethod: 'efectivo',
+      count: 1,
+      total: '1000.00',
+      collections: '1000.00',
+      balanceSalesMinusPurchases: '600.00',
+      balanceCollectionsMinusPurchases: '600.00',
+    });
+    expect(cashOnly.purchasesSummary).toMatchObject({ count: 1, total: '400.00', net: '330.58', iva: '69.42' });
+    expect(cashOnly.salesByPaymentMethod).toEqual([
+      { method: 'efectivo', count: 1, total: '1000.00', delivered: '1000.00', collections: '1000.00', net: '1000.00' },
+      { method: 'transferencia', count: 1, total: '2500.00', delivered: '2500.00', collections: '2500.00', net: '2500.00' },
+      { method: 'desconocido', count: 1, total: '300.00', delivered: '0.00', collections: '0.00', net: '0.00' },
+    ]);
+
+    const trfOnly = periodReport(data, '2026-11-01', '2026-11-30', 'all', 'transferencia');
+    expect(trfOnly).toMatchObject({
+      count: 1,
+      total: '2500.00',
+      collections: '2500.00',
+      balanceSalesMinusPurchases: '685.00',
+      balanceCollectionsMinusPurchases: '685.00',
+    });
+    expect(trfOnly.purchasesSummary.bySupplier).toEqual([
+      { supplier_id: 's2', supplier_name: 'Proveedor B', supplier_cuit: '30-60000001-2', count: 2, net: '1500.00', iva: '315.00', total: '1815.00' },
+    ]);
+    expect(trfOnly.purchasesSummary.byMethod).toEqual([
+      { method: 'efectivo', count: 1, total: '400.00', net: '330.58', iva: '69.42' },
+      { method: 'transferencia', count: 2, total: '1815.00', net: '1500.00', iva: '315.00' },
+      { method: 'desconocido', count: 0, total: '0.00', net: '0.00', iva: '0.00' },
+    ]);
+  });
+
+  it('descuenta reversiones de cobro en collections, cashNet, byPaymentMethod, salesByPaymentMethod y efectivo', () => {
+    const data = empty();
+    data.orders = [order({ id: 'o-1', pickup_date: '2026-11-05', total: '500.00', payment_method: 'efectivo', status: 'entregado' })];
+    const baseMov = { order_id: 'o-1', purchase_id: null, method: 'efectivo' as const, category: '', occurred_on: '2026-11-05', notes: '', reconciled: false, version: 1, created_at: '2026-11-05T10:00:00Z', reverses_id: null };
+    data.financial_movements = [
+      { ...baseMov, id: 'pay-1', kind: 'payment', amount: '500.00' },
+      { ...baseMov, id: 'rev-1', kind: 'reversal', amount: '-500.00', reverses_id: 'pay-1', created_at: '2026-11-05T11:00:00Z' },
+    ];
+    const report = periodReport(data, '2026-11-01', '2026-11-30');
+    expect(report).toMatchObject({ collections: '0.00', cashNet: '0.00', receivableTotal: '500.00' });
+    expect(report.byPaymentMethod[0]).toEqual({ method: 'efectivo', collections: '0.00', net: '0.00' });
+    expect(report.salesByPaymentMethod[0]).toMatchObject({ method: 'efectivo', total: '500.00', collections: '0.00', net: '0.00' });
+    expect(cashCollectionsReport(data, '2026-11-01', '2026-11-30')).toMatchObject({ received: '500.00', refunds: '500.00', net: '0.00' });
+  });
+
+  it('exporta hojas de Compras facturación y Balance facturación en Excel y compras_facturas en CSV', () => {
+    const data = empty();
+    data.orders = [order({ id: 'o-1', pickup_date: '2026-11-18', total: '2000.00', payment_method: 'transferencia', status: 'entregado' })];
+    data.purchase_invoices = [
+      invoice({ id: 'inv-1', purchase_date: '2026-11-19', payment_method: 'transferencia', total_amount: '1210.00', net_amount: '1000.00', iva_amount: '210.00', iva_rate: '21.00' }),
+      invoice({ id: 'inv-manual', purchase_date: '2026-11-20', payment_method: 'efectivo', total_amount: '500.00', net_amount: '450.00', iva_amount: '50.00', iva_rate: null }),
+      invoice({ id: 'inv-del', purchase_date: '2026-11-21', deleted_at: '2026-11-22T00:00:00Z' }),
+    ];
+    const filters = { from: '2026-11-01', to: '2026-11-30', location: 'all', product: 'all', client: 'all', status: 'all' };
+    const sheets = reportWorksheets(data, '2026-11', filters, 30, '2026-11-30', filters, { from: '2026-11-15', to: '2026-11-25', paymentMethod: 'transferencia' });
+    const comprasSheet = sheets.find(sheet => sheet.name === 'Compras facturación');
+    const balanceSheet = sheets.find(sheet => sheet.name === 'Balance facturación');
+    expect(comprasSheet?.rows).toHaveLength(3);
+    expect(comprasSheet?.rows[1]?.[5]).toEqual({ number: '1000.00' });
+    expect(comprasSheet?.rows[2]).toEqual(['TOTAL COMPRAS', '', '', '', '', { number: '1000.00' }, '', { number: '210.00' }, { number: '1210.00' }, '']);
+    expect(balanceSheet?.rows).toContainEqual(['Balance (Ventas - Compras)', { number: '790.00' }]);
+    expect(buildXlsx(sheets).slice(0, 4)).toEqual(new Uint8Array([0x50, 0x4b, 3, 4]));
+
+    const csv = snapshotCsv(data);
+    expect(csv).toContain('"compras_facturas";"inv-1";"2026-11-19"');
+    expect(csv).toContain('CUIT: 30-71234567-9 · Neto: 1000.00 · IVA (21.00%): 210.00');
+    expect(csv).toContain('IVA (manual): 50.00');
+    expect(csv).not.toContain('"inv-del"');
   });
 });

@@ -28,6 +28,8 @@ backup.raw_tables.app_members ??= [];
 backup.raw_tables.product_prices ??= [];
 backup.raw_tables.production_plans ??= [];
 backup.raw_tables.production_plan_receipts ??= [];
+backup.raw_tables.suppliers ??= [];
+backup.raw_tables.purchase_invoices ??= [];
 for (const item of backup.raw_tables.items ?? []) item.first_purchase_gift_eligible ??= false;
 for (const line of backup.raw_tables.order_lines ?? []) {
   line.future_reserved ??= '0';
@@ -42,13 +44,13 @@ for (const order of backup.raw_tables.orders ?? []) if (!Object.hasOwn(order, 'f
 }
 // Pre-identity exports never recorded client acquisition dates; unknown is not today.
 for (const client of backup.raw_tables.clients ?? []) if (!Object.hasOwn(client,'created_at')) client.created_at = null;
-const tables = ['app_members', 'product_prices', 'locations', 'pickup_closures', 'clients', 'items', 'recipes', 'recipe_lines', 'orders', 'order_lines', 'purchases', 'purchase_lines', 'productions', 'production_ingredients', 'production_plans', 'movements', 'production_plan_receipts', 'batches', 'movement_batches', 'financial_movements', 'audit_events', 'workspace_events'];
+const tables = ['app_members', 'product_prices', 'locations', 'pickup_closures', 'clients', 'items', 'recipes', 'recipe_lines', 'orders', 'order_lines', 'purchases', 'purchase_lines', 'suppliers', 'purchase_invoices', 'productions', 'production_ingredients', 'production_plans', 'movements', 'production_plan_receipts', 'batches', 'movement_batches', 'financial_movements', 'audit_events', 'workspace_events'];
 for (const name of tables) if (!Array.isArray(backup.raw_tables[name])) throw new Error(`Missing table ${name}`);
 // v2 exporters deliberately stringify decimals. Never silently round JSON numbers
 // above Number.MAX_SAFE_INTEGER during the JavaScript parse/restore roundtrip.
-const decimals = { production_plans: ['quantity', 'fulfilled_quantity', 'actual_quantity'], production_plan_receipts: ['quantity'], product_prices: ['price'], items: ['price', 'minimum', 'weight_kg', 'package_size'], recipe_lines: ['quantity'], orders: ['total'], order_lines: ['quantity', 'reserved', 'shortage', 'future_reserved', 'product_package_size', 'unit_price', 'list_unit_price'], purchases: ['total'], purchase_lines: ['quantity', 'unit_price'], production_ingredients: ['quantity', 'waste_quantity'], movements: ['quantity'], movement_batches: ['quantity'], financial_movements: ['amount'] };
+const decimals = { production_plans: ['quantity', 'fulfilled_quantity', 'actual_quantity'], production_plan_receipts: ['quantity'], product_prices: ['price'], items: ['price', 'minimum', 'weight_kg', 'package_size'], recipe_lines: ['quantity'], orders: ['total'], order_lines: ['quantity', 'reserved', 'shortage', 'future_reserved', 'product_package_size', 'unit_price', 'list_unit_price'], purchases: ['total'], purchase_lines: ['quantity', 'unit_price'], suppliers: ['default_iva_rate'], purchase_invoices: ['total_amount', 'iva_amount', 'net_amount', 'iva_rate'], production_ingredients: ['quantity', 'waste_quantity'], movements: ['quantity'], movement_batches: ['quantity'], financial_movements: ['amount'] };
 for (const [table, columns] of Object.entries(decimals)) for (const row of backup.raw_tables[table]) for (const column of columns) {
-  if (['weight_kg','package_size','product_package_size','actual_quantity'].includes(column) && row[column] == null) continue;
+  if (['weight_kg','package_size','product_package_size','actual_quantity','iva_rate'].includes(column) && row[column] == null) continue;
   if (table === 'order_lines' && ['quantity','reserved','shortage','future_reserved'].includes(column) && Number.isSafeInteger(row[column])) row[column] = String(row[column]);
   if (typeof row[column] !== 'string' || !/^-?\d+(?:\.\d+)?$/.test(row[column])) throw new Error(`Invalid decimal representation ${table}.${column}; use an unmodified v2 export`);
 }
@@ -66,6 +68,7 @@ SET LOCAL lock_timeout = '10s';
 SELECT pg_advisory_xact_lock(742019630182::bigint);
 DO $$ BEGIN
   IF EXISTS (SELECT FROM public.clients) OR EXISTS (SELECT FROM public.orders) OR EXISTS (SELECT FROM public.purchases)
+    OR EXISTS (SELECT FROM public.suppliers) OR EXISTS (SELECT FROM public.purchase_invoices)
     OR EXISTS (SELECT FROM public.productions) OR EXISTS (SELECT FROM public.recipes) OR EXISTS (SELECT FROM public.movements)
     OR EXISTS (SELECT FROM public.production_plans) OR EXISTS (SELECT FROM public.production_plan_receipts)
     OR EXISTS (SELECT FROM public.financial_movements) OR EXISTS (SELECT FROM public.audit_events)

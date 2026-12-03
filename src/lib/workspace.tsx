@@ -32,7 +32,7 @@ function friendlyError(error: { message?: string; details?: string; code?: strin
   const message = code ? `${messages[code]}${detail ? ` ${detail}` : ''}` : /JWT|token.*expired/i.test(raw) ? 'Tu sesión venció. Volvé a ingresar para continuar.' : /network|fetch|connection/i.test(raw) ? 'No se pudo conectar. Revisá tu conexión e intentá actualizar.' : 'No se pudo guardar o actualizar la información. Revisá los datos y volvé a intentarlo.';
   return Object.assign(new Error(message), { code });
 }
-type Workspace = { data: Snapshot | undefined; isLoading: boolean; isRefreshing: boolean; error: Error | null; isOnline: boolean; isConfigured: boolean; isSaving: boolean; refresh: () => Promise<unknown>; exportData: () => Promise<WorkspaceExport>; setMember: (member: WorkspaceMember) => Promise<void>; command: (operation: Operation, payload: Record<string, unknown>, expectedVersion?: number) => Promise<CommandResult> };
+type Workspace = { data: Snapshot | undefined; isLoading: boolean; isRefreshing: boolean; error: Error | null; isOnline: boolean; isConfigured: boolean; isSaving: boolean; refresh: () => Promise<unknown>; exportData: () => Promise<WorkspaceExport>; purchaseInvoicePhoto: (id: string) => Promise<string | null>; setMember: (member: WorkspaceMember) => Promise<void>; command: (operation: Operation, payload: Record<string, unknown>, expectedVersion?: number) => Promise<CommandResult> };
 const Context = createContext<Workspace | null>(null);
 function WorkspaceState({ children }: React.PropsWithChildren) {
   const { session } = useAuth();
@@ -69,6 +69,12 @@ function WorkspaceState({ children }: React.PropsWithChildren) {
     if (error) throw friendlyError(error);
     return data as WorkspaceExport;
   }, []);
+  const purchaseInvoicePhoto = useCallback(async (id: string) => {
+    if (!client || !onlineManager.isOnline()) throw new Error('Necesitás conexión para ver la foto del comprobante.');
+    const { data, error } = await client.rpc('app_purchase_invoice_photo', { p_id: id });
+    if (error) throw friendlyError(error);
+    return (data as string | null) ?? null;
+  }, []);
   const setMember = useCallback(async (member: WorkspaceMember) => {
     if (!client || !onlineManager.isOnline()) throw new Error('Necesitás conexión para guardar permisos.');
     const { error } = await client.rpc('app_set_member', { p_user_id: member.id, p_role: member.role, p_location_id: member.location_id, p_display_name: member.display_name.trim(), p_active: member.active });
@@ -76,7 +82,7 @@ function WorkspaceState({ children }: React.PropsWithChildren) {
     await queryClient.invalidateQueries({ queryKey });
   }, [queryClient, userId]);
   const accessDenied = query.error && /AUTH_REQUIRED|ACCESS_DENIED|FORBIDDEN/.test(String((query.error as Error & { code?: string }).code));
-  return <Context.Provider value={{ data: accessDenied ? undefined : query.data, isLoading: query.isLoading && backendConfigured, isRefreshing: query.isFetching, error: query.error, isOnline, isConfigured: backendConfigured, isSaving: mutation.isPending, refresh, exportData, setMember, command }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ data: accessDenied ? undefined : query.data, isLoading: query.isLoading && backendConfigured, isRefreshing: query.isFetching, error: query.error, isOnline, isConfigured: backendConfigured, isSaving: mutation.isPending, refresh, exportData, purchaseInvoicePhoto, setMember, command }}>{children}</Context.Provider>;
 }
 function AccountWorkspace({ children }: React.PropsWithChildren) {
   const { session } = useAuth();

@@ -80,7 +80,7 @@ describe('native report operational and financial parity', () => {
     render(<ReportsScreen />);
     expect(screen.getAllByText('2 pedidos válidos').length).toBeGreaterThan(0);
     expect(screen.getAllByText('1 clientes únicos').length).toBeGreaterThan(0);
-    const products = within(section('Productos del mes'));
+    const products = within(section('Productos del período'));
     expect(products.getByText('Pollo histórico')).toBeTruthy();
     expect(products.getByText('3 kg')).toBeTruthy();
     expect(products.getAllByText('$ 120,00').length).toBeGreaterThan(0);
@@ -168,5 +168,73 @@ describe('native report operational and financial parity', () => {
     expect(await screen.findByText('Revisá las fechas y el umbral de días antes de exportar.')).toBeTruthy();
     expect(mocked.file).not.toHaveBeenCalled();
     expect((screen.getByLabelText('Desde') as HTMLInputElement).value).toBe('2030-12-31');
+  });
+  it('filters by custom date range and payment method, shows Balance para facturación with purchases IVA breakdown, and exports active range & payment method', async () => {
+    mocked.ws.data!.orders = [
+      order({ id: 'o-cash', pickup_date: '2025-05-05', payment_method: 'efectivo', status: 'entregado', total: '1000' }),
+      order({ id: 'o-bank', pickup_date: '2025-05-10', payment_method: 'transferencia', status: 'entregado', total: '2500' }),
+      order({ id: 'o-out', pickup_date: '2025-05-25', payment_method: 'efectivo', status: 'entregado', total: '9000' }),
+    ];
+    mocked.ws.data!.financial_movements = [
+      { id: 'm-cash', order_id: 'o-cash', purchase_id: null, kind: 'payment', amount: '1000', method: 'efectivo', occurred_on: '2025-05-05', notes: '', category: '', reconciled: false, version: 1, created_at: '2025-05-05T12:00:00Z', reverses_id: null },
+      { id: 'm-bank', order_id: 'o-bank', purchase_id: null, kind: 'payment', amount: '2500', method: 'transferencia', occurred_on: '2025-05-10', notes: '', category: '', reconciled: false, version: 1, created_at: '2025-05-10T12:00:00Z', reverses_id: null },
+    ];
+    mocked.ws.data!.purchase_invoices = [
+      { id: 'inv-1', supplier_id: 'sup-1', supplier_name: 'Frigorífico Sur', supplier_cuit: '30-71234567-9', purchase_date: '2025-05-06', invoice_number: 'A-0001-00001234', payment_method: 'transferencia', total_amount: '1210.00', iva_rate: '21', iva_amount: '210.00', net_amount: '1000.00', notes: 'Carne', version: 1, created_at: '2025-05-06T10:00:00Z' },
+      { id: 'inv-2', supplier_id: 'sup-2', supplier_name: 'Verdulería Norte', supplier_cuit: '20-30111222-4', purchase_date: '2025-05-08', invoice_number: 'B-0002-00000088', payment_method: 'efectivo', total_amount: '552.50', iva_rate: '10.5', iva_amount: '52.50', net_amount: '500.00', notes: 'Verduras', version: 1, created_at: '2025-05-08T10:00:00Z' },
+      { id: 'inv-out', supplier_id: 'sup-1', supplier_name: 'Frigorífico Sur', supplier_cuit: '30-71234567-9', purchase_date: '2025-05-28', invoice_number: 'A-0001-00009999', payment_method: 'efectivo', total_amount: '9999.00', iva_rate: '21', iva_amount: '1735.36', net_amount: '8263.64', notes: 'Fuera de rango', version: 1, created_at: '2025-05-28T10:00:00Z' },
+    ];
+    render(<ReportsScreen />);
+    fireEvent.change(screen.getByLabelText('Período desde'), { target: { value: '2025-05-01' } });
+    fireEvent.change(screen.getByLabelText('Período hasta'), { target: { value: '2025-05-15' } });
+    expect((screen.getByLabelText('Mes del informe') as HTMLInputElement).value).toBe('2025-05');
+    expect(screen.getByText('Importe de pedidos del período').parentElement!.textContent).toContain('$ 3.500,00');
+    const balance = within(section('Balance para facturación'));
+    expect(balance.getByText('Total compras').parentElement!.textContent).toContain('$ 1.762,50');
+    expect(balance.getByText('Neto gravado').parentElement!.textContent).toContain('$ 1.500,00');
+    expect(balance.getByText('IVA compras').parentElement!.textContent).toContain('$ 262,50');
+    expect(balance.getByText('Balance (Cobros - Compras)').parentElement!.textContent).toContain('$ 1.737,50');
+    expect(balance.getAllByText('Frigorífico Sur').length).toBeGreaterThan(0);
+    expect(balance.getByText('30-71234567-9')).toBeTruthy();
+    expect(balance.getByText('A-0001-00001234')).toBeTruthy();
+    expect(balance.queryByText('A-0001-00009999')).toBeNull();
+    // Filter by transferencia
+    fireEvent.change(screen.getByLabelText('Medio de pago'), { target: { value: 'transferencia' } });
+    expect(screen.getByText('Importe de pedidos del período').parentElement!.textContent).toContain('$ 2.500,00');
+    expect(balance.getByText('Total compras').parentElement!.textContent).toContain('$ 1.210,00');
+    expect(balance.getByText('IVA compras').parentElement!.textContent).toContain('$ 210,00');
+    expect(balance.getByText('Filtro activo')).toBeTruthy();
+    expect(balance.queryByText('B-0002-00000088')).toBeNull();
+    // Export passes period range and payment method filter
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar Excel' }));
+    await waitFor(() => expect(mocked.file).toHaveBeenCalledTimes(1));
+    const [filename, bytes] = mocked.file.mock.calls[0]!;
+    expect(filename).toBe('KALAK-informes-2025-05-01_a_2025-05-15.xlsx');
+    const workbook = new TextDecoder().decode(bytes);
+    expect(workbook).toContain('2025-05-01');
+    expect(workbook).toContain('2025-05-15');
+    expect(workbook).toContain('transferencia');
+    expect(workbook).toContain('Balance facturación');
+    expect(workbook).toContain('A-0001-00001234');
+    expect(workbook).not.toContain('B-0002-00000088');
+  });
+  it('validates invalid custom period range and syncs dates when stepping months or using quick presets', async () => {
+    render(<ReportsScreen />);
+    fireEvent.change(screen.getByLabelText('Período desde'), { target: { value: '2025-06-20' } });
+    fireEvent.change(screen.getByLabelText('Período hasta'), { target: { value: '2025-06-10' } });
+    expect(screen.getByText('La fecha desde debe ser anterior o igual a la fecha hasta.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar Excel' }));
+    expect(await screen.findByText('Revisá el período del informe (desde/hasta) antes de exportar.')).toBeTruthy();
+    expect(mocked.file).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mes completo' }));
+    expect((screen.getByLabelText('Período desde') as HTMLInputElement).value).toBe('2025-06-01');
+    expect((screen.getByLabelText('Período hasta') as HTMLInputElement).value).toBe('2025-06-30');
+    fireEvent.click(screen.getByRole('button', { name: 'Mes siguiente' }));
+    expect((screen.getByLabelText('Mes del informe') as HTMLInputElement).value).toBe('2025-07');
+    expect((screen.getByLabelText('Período desde') as HTMLInputElement).value).toBe('2025-07-01');
+    expect((screen.getByLabelText('Período hasta') as HTMLInputElement).value).toBe('2025-07-31');
+    fireEvent.click(screen.getByRole('button', { name: 'Hoy' }));
+    expect((screen.getByLabelText('Período desde') as HTMLInputElement).value).toBe(today());
+    expect((screen.getByLabelText('Período hasta') as HTMLInputElement).value).toBe(today());
   });
 });

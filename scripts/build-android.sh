@@ -38,7 +38,7 @@ DEST="artifacts/kalak-logistica-$APP_VERSION.apk"
 cp android/app/build/outputs/apk/release/app-release.apk "$DEST"
 BUILD_TOOLS="$(node -p 'require("fs").readFileSync("node_modules/react-native/gradle/libs.versions.toml","utf8").match(/^buildTools = "([^"]+)"/m)[1]')"
 "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$DEST"
-unzip -l "$DEST" | rg 'assets/index.android.bundle' >/dev/null || { echo 'Release JS bundle missing from APK.'; exit 1; }
+unzip -l "$DEST" | grep -F 'assets/index.android.bundle' >/dev/null || { echo 'Release JS bundle missing from APK.'; exit 1; }
 EVIDENCE="artifacts/evidence/release-$APP_VERSION"
 mkdir -p "$EVIDENCE"
 shasum -a 256 "$DEST" > "$EVIDENCE/$(basename "$DEST").sha256"
